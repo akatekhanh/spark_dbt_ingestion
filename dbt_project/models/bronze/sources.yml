@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: jdbc_catalog
+    description: PostgreSQL source database accessed via Spark JDBC Catalog (configured in docker-compose.yml)
+    schema: sales
+    tables:
+      - name: orders
+        description: Raw orders data from PostgreSQL sales.orders table
+        identifier: orders
+        meta:
+          catalog: jdbc_catalog
+          full_table_name: jdbc_catalog.sales.orders
+
+      - name: customers
+        description: Raw customers data from PostgreSQL sales.customers table
+        identifier: customers
+        meta:
+          catalog: jdbc_catalog
+          full_table_name: jdbc_catalog.sales.customers
