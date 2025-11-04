@@ -1,13 +1,13 @@
 {{ config(
     materialized='incremental_iceberg',
     unique_key='order_id',
-    iceberg_table='iceberg.iceberg_db.bronze_orders',
+    iceberg_table='iceberg_catalog.iceberg_db.bronze_orders',
     incremental_strategy='append'
 ) }}
 
 -- Bronze layer: Incremental data ingestion from PostgreSQL via JDBC Catalog
--- Reads from: jdbc_catalog.sales.orders (PostgreSQL)
--- Writes to: iceberg.iceberg_db.bronze_orders (Iceberg)
+-- Reads from: postgres_catalog.sales.orders (PostgreSQL)
+-- Writes to: iceberg_catalog.iceberg_db.bronze_orders (Iceberg)
 -- Incremental logic: Load only records newer than max(created_at) in target
 
 SELECT
@@ -22,9 +22,9 @@ SELECT
     created_at,
     CURRENT_TIMESTAMP() as ingested_at,
     'postgres_source' as source_system
-FROM jdbc_catalog.sales.orders
+FROM postgres_catalog.sales.orders
 
 {% if is_incremental() %}
   -- Only load new records since last ingestion
-  WHERE created_at > (SELECT MAX(created_at) FROM iceberg.iceberg_db.bronze_orders)
+  WHERE created_at > (SELECT MAX(created_at) FROM iceberg_catalog.iceberg_db.bronze_orders)
 {% endif %}
