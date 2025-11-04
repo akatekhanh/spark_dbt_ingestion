@@ -1,186 +1,117 @@
-# Spark + dbt + Iceberg Ingestion Project
+# Spark + dbt + Iceberg Ingestion
 
-A minimal Docker Compose setup for POC/demo: ingesting data from PostgreSQL into Apache Iceberg using dbt and Spark 3.
+This project demonstrates how to ingest data from PostgreSQL and Oracle into Apache Iceberg using dbt and Spark. It's designed as a proof of concept for building a lakehouse architecture with incremental data loading.
 
-## Architecture
+## What's included
 
-- **PostgreSQL**: Source database with sample sales data
-- **Spark 3.5**: Single Spark container (standalone mode) with Iceberg support
-- **dbt**: Data transformation tool for managing ELT pipelines
-- **Iceberg**: Table format with Hadoop catalog (local filesystem)
+- PostgreSQL and Oracle as source databases
+- Spark 3.5 with Iceberg and Thrift JDBC server
+- dbt for managing data transformations
+- Bronze layer models with incremental ingestion
 
-## Prerequisites
+## Getting started
 
-- Docker and Docker Compose installed
-- Basic knowledge of dbt and Spark
-
-## Quick Start
-
-### 1. Download Required JARs
-
-First, download the necessary Iceberg and PostgreSQL JDBC JARs:
+The setup script handles everything - downloading JARs, waiting for databases, and inserting sample data:
 
 ```bash
-chmod +x download-jars.sh
-./download-jars.sh
-```
-
-This will download:
-- Iceberg Spark Runtime
-- PostgreSQL JDBC Driver
-
-### 2. Start the Services
-
-```bash
+./setup.sh
 docker-compose up -d
 ```
 
-This will start:
-- PostgreSQL (port 5432)
-- Spark (port 8080, 7077, 4040)
-- dbt container
-
-### 3. Verify PostgreSQL Data
-
-Check that sample data was loaded:
+Once containers are running, you can run the bronze models:
 
 ```bash
-docker exec -it postgres_source psql -U postgres -d source_db -c "SELECT * FROM sales.orders LIMIT 5;"
+docker exec dbt_core dbt run --models tag:bronze
 ```
 
-### 4. Run dbt to Ingest Data
+## Checking the data
 
-Execute dbt inside the container:
+Query the source databases:
 
 ```bash
-# Enter dbt container
-docker exec -it dbt_core bash
+# PostgreSQL
+docker exec postgres_source psql -U postgres -d source_db -c "SELECT COUNT(*) FROM sales.orders;"
 
-# Inside the container, run dbt
-dbt debug  # Test connections
-dbt run    # Run all models
-dbt test   # Run tests
+# Oracle
+docker exec oracle_source sqlplus -s oracle_user/oracle@XEPDB1
 ```
 
-This will:
-1. Read data from PostgreSQL
-2. Create staging tables in Iceberg format
-3. Create a fact table joining orders and customers
-
-### 5. Access Spark UI
-
-View Spark jobs at: http://localhost:8080
-
-### 6. Query Iceberg Tables (Optional)
-
-To query the Iceberg tables directly via Spark:
+Query the Iceberg tables via Spark Thrift server:
 
 ```bash
-docker exec -it spark spark-sql \
-  --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-  --conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
-  --conf spark.sql.catalog.iceberg.type=hadoop \
-  --conf spark.sql.catalog.iceberg.warehouse=/warehouse \
-  --jars /opt/bitnami/spark/jars_custom/iceberg-spark-runtime-3.5_2.12-1.4.3.jar
+docker exec spark /opt/bitnami/spark/bin/beeline -u jdbc:hive2://localhost:10000 -e "
+SELECT COUNT(*) FROM iceberg_catalog.iceberg_db.bronze_orders;
+SELECT * FROM iceberg_catalog.iceberg_db.bronze_orders LIMIT 5;
+"
 ```
 
-Then run:
-```sql
-SHOW DATABASES;
-USE iceberg_db;
-SHOW TABLES;
-SELECT * FROM stg_orders LIMIT 10;
+## Catalogs configured
+
+The Spark Thrift server has three catalogs:
+
+- `postgres_catalog` - JDBC catalog for PostgreSQL (sales schema)
+- `oracle_catalog` - JDBC catalog for Oracle (XEPDB1)
+- `iceberg_catalog` - Hadoop-based Iceberg catalog (warehouse at /warehouse)
+
+## Project layout
+
+```
+dbt_project/
+  models/
+    bronze/
+      bronze_orders.sql       # Incremental load from PostgreSQL
+      bronze_customers.sql    # Incremental load from PostgreSQL
+
+init-scripts/          # PostgreSQL init scripts
+init-scripts-oracle/   # Oracle init scripts
+spark-jars/           # JDBC drivers (downloaded by setup.sh)
+warehouse/            # Iceberg data files
 ```
 
-## Project Structure
+## How incremental loading works
 
-```
-.
-├── docker-compose.yml           # Docker Compose configuration
-├── download-jars.sh            # Script to download required JARs
-├── profiles.yml                # dbt profile configuration
-├── init-scripts/               # PostgreSQL initialization scripts
-│   └── 01-init.sql            # Sample data setup
-├── dbt_project/               # dbt project files
-│   ├── dbt_project.yml        # dbt project configuration
-│   └── models/
-│       ├── staging/           # Staging models (raw data ingestion)
-│       │   ├── stg_orders.sql
-│       │   ├── stg_customers.sql
-│       │   └── schema.yml
-│       └── marts/             # Mart models (transformed data)
-│           └── fct_orders.sql
-├── spark-jars/                # Spark JARs (created by download script)
-└── warehouse/                 # Iceberg warehouse (created by Spark)
-```
+The bronze models use `materialized='incremental_iceberg'` with `incremental_strategy='append'`. On each run, dbt loads only new records where `created_at` is greater than the max timestamp in the target table.
 
-## dbt Models
+Try it yourself:
 
-### Staging Layer
-- **stg_orders**: Ingests orders from PostgreSQL into Iceberg
-- **stg_customers**: Ingests customers from PostgreSQL into Iceberg
+1. Run the models: `docker exec dbt_core dbt run --models tag:bronze`
+2. Insert new data into PostgreSQL
+3. Run the models again - only new rows are loaded
 
-### Marts Layer
-- **fct_orders**: Joins orders with customer information
+## Ports
 
-## Configuration Details
+- PostgreSQL: 5432
+- Oracle: 1521
+- Spark UI: 8080
+- Spark Thrift: 10000
 
-### Iceberg Configuration
-- **Catalog Type**: Hadoop
-- **Warehouse Location**: `/warehouse` (mounted volume)
-- **File Format**: Iceberg (Apache Parquet under the hood)
-
-### Spark Configuration
-- **Mode**: Standalone (single container)
-- **Master**: `spark://spark:7077`
-
-### PostgreSQL
-- **Host**: postgres
-- **Port**: 5432
-- **Database**: source_db
-- **Schema**: sales
-- **User**: postgres
-- **Password**: postgres
-
-## Cleanup
-
-To stop and remove all containers:
+## Cleaning up
 
 ```bash
 docker-compose down
+docker-compose down -v  # Also removes data volumes
 ```
 
-To also remove volumes (including data):
+## Common issues
 
-```bash
-docker-compose down -v
-```
+**Catalogs not showing up**
 
-## Troubleshooting
+The Thrift server won't list custom catalogs in `SHOW CATALOGS`, but they work fine. Just reference them directly like `postgres_catalog.sales.orders`.
 
-### Issue: dbt cannot connect to Spark
-- Ensure all containers are running: `docker-compose ps`
-- Check Spark logs: `docker logs spark`
+**Connection timeouts**
 
-### Issue: JARs not found
-- Run `./download-jars.sh` again
-- Verify JARs exist in `spark-jars/` directory
+Oracle takes a while to start (~2 minutes). The setup script waits for it, but if you restart containers manually, give Oracle time before running dbt.
 
-### Issue: PostgreSQL connection failed
-- Verify PostgreSQL is running: `docker exec -it postgres_source psql -U postgres`
-- Check network connectivity between containers
+**JARs missing**
 
-## Next Steps
+Run `./setup.sh` again to download them.
 
-1. Add incremental models for better performance
-2. Implement CDC (Change Data Capture) from PostgreSQL
-3. Add data quality tests
-4. Set up orchestration with Airflow
-5. Scale to Spark cluster (master + workers) for production
-6. Use cloud object storage (S3, GCS) instead of local Hadoop catalog
+## What's next
 
-## Resources
+This setup covers the basics of lakehouse ingestion. From here you could:
 
-- [dbt Documentation](https://docs.getdbt.com/)
-- [Apache Iceberg Documentation](https://iceberg.apache.org/)
-- [Spark SQL Guide](https://spark.apache.org/docs/latest/sql-programming-guide.html)
+- Add silver/gold layers for transformed data
+- Implement partitioning strategies for better performance
+- Set up CDC for real-time ingestion
+- Add data quality tests
+- Configure retention policies
