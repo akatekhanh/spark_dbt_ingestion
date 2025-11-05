@@ -10,7 +10,7 @@ This project demonstrates how to ingest data from PostgreSQL and Oracle into Apa
 - Bronze layer models with incremental ingestion
 
 ## Getting started
-
+![](/assets/2025-11-05-13-06-35.png)
 The setup script handles everything - downloading JARs, waiting for databases, and inserting sample data:
 
 ```bash
